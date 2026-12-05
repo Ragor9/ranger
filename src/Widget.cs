@@ -32,6 +32,8 @@ namespace Ranger
         public double CenterY = 0.5;       // altura do modo flutuante (0–1)
         public double TaskbarOffset = 0;   // deslocamento (px) a partir do lado escolhido na barra
         public bool ShowPercent = true;    // porcentagem ao lado dos anéis (taskbar / notch)
+        // Controles com pilhas recarregáveis (NiMH), pela chave do dispositivo (ex.: "bt:AC8EBD35E095").
+        public HashSet<string> Rechargeable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         static string AppData { get { return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); } }
         static string Dir { get { return System.IO.Path.Combine(AppData, "Ranger"); } }
@@ -56,6 +58,8 @@ namespace Ranger
                     if (k == "centerY" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) s.CenterY = Math.Max(0, Math.Min(1, d));
                     if (k == "taskbarOffset" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) s.TaskbarOffset = Math.Max(0, Math.Min(4000, d));
                     if (k == "showPercent") s.ShowPercent = v != "0" && v != "false";
+                    if (k == "rechargeable")
+                        foreach (var key in v.Split(',')) if (key.Trim().Length > 0) s.Rechargeable.Add(key.Trim());
                 }
             }
             catch (Exception) { }
@@ -73,6 +77,7 @@ namespace Ranger
                 sb.Append("centerY=").Append(CenterY.ToString("0.####", CultureInfo.InvariantCulture)).Append("\r\n");
                 sb.Append("taskbarOffset=").Append(TaskbarOffset.ToString("0.#", CultureInfo.InvariantCulture)).Append("\r\n");
                 sb.Append("showPercent=").Append(ShowPercent ? "1" : "0").Append("\r\n");
+                if (Rechargeable.Count > 0) sb.Append("rechargeable=").Append(string.Join(",", Rechargeable)).Append("\r\n");
                 File.WriteAllText(FilePath, sb.ToString());
             }
             catch (Exception) { }
@@ -713,7 +718,7 @@ namespace Ranger
         {
             if (expanded && !IsFloat) Collapse();
             if (settingsWin != null) { settingsWin.Activate(); return; }
-            settingsWin = new SettingsWindow(cfg, th, ApplySettings);
+            settingsWin = new SettingsWindow(cfg, th, ApplySettings, () => current);
             settingsWin.Closed += delegate { settingsWin = null; };
             settingsWin.Show();
             settingsWin.Activate();
@@ -751,9 +756,37 @@ namespace Ranger
             {
                 // Se o X11 estiver em modo Bluetooth, não duplica.
                 if (m != null && !m.Stale && d.Name.IndexOf("X11", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                list.Add(d);
+                list.Add(cfg.Rechargeable.Contains(d.Key) ? AsRechargeable(d) : d);
             }
             return list;
+        }
+
+        // Controles com pilhas AA estimam a carga pela tensão, calibrados para alcalinas (1,5 V).
+        // NiMH cheia fica em ~1,25–1,4 V, então o controle informa ~50% com as pilhas cheias.
+        // A curva abaixo converte o valor informado para a descarga típica de NiMH: plana na
+        // maior parte do uso e caindo rápido no final. É uma estimativa, não uma medição.
+        static readonly int[,] NimhCurve = { { 0, 0 }, { 10, 5 }, { 20, 20 }, { 30, 45 }, { 40, 75 }, { 50, 100 } };
+
+        public static int NimhPercent(int raw)
+        {
+            if (raw < 0) return raw;
+            int n = NimhCurve.GetLength(0);
+            if (raw >= NimhCurve[n - 1, 0]) return 100;
+            for (int i = 1; i < n; i++)
+            {
+                int x0 = NimhCurve[i - 1, 0], y0 = NimhCurve[i - 1, 1], x1 = NimhCurve[i, 0], y1 = NimhCurve[i, 1];
+                if (raw <= x1) return (int)Math.Round(y0 + (double)(raw - x0) * (y1 - y0) / (x1 - x0));
+            }
+            return 100;
+        }
+
+        static DeviceState AsRechargeable(DeviceState d)
+        {
+            return new DeviceState {
+                Key = d.Key, Name = d.Name, Kind = d.Kind, Charging = d.Charging, Full = d.Full, Stale = d.Stale,
+                Percent = NimhPercent(d.Percent),
+                Detail = (string.IsNullOrEmpty(d.Detail) ? "" : d.Detail + " · ") + "recarregável (estimado)"
+            };
         }
 
         void PollBluetooth()

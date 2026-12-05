@@ -1,5 +1,6 @@
 // Janela de configurações do Ranger (aberta pelo botão "⋯").
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,11 +15,12 @@ namespace Ranger
         readonly Settings cfg;
         readonly Theme th;
         readonly Action apply;
+        readonly Func<List<DeviceState>> devices;
         static readonly Brush Hittable = new SolidColorBrush(Color.FromArgb(1, 255, 255, 255));
 
-        public SettingsWindow(Settings cfg, Theme th, Action apply)
+        public SettingsWindow(Settings cfg, Theme th, Action apply, Func<List<DeviceState>> devices)
         {
-            this.cfg = cfg; this.th = th; this.apply = apply;
+            this.cfg = cfg; this.th = th; this.apply = apply; this.devices = devices;
             Title = "Ranger — Configurações";
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight;
@@ -95,6 +97,22 @@ namespace Ranger
             if (cfg.Mode != "float")
                 body.Children.Add(ToggleRow("Mostrar porcentagem", "Número ao lado de cada ícone.", cfg.ShowPercent, v => { cfg.ShowPercent = v; Changed(); }));
             body.Children.Add(ToggleRow("Iniciar com o Windows", null, Widget.StartupEnabled(), v => { Widget.SetStartup(v); Build(); }));
+
+            // controles com pilhas AA: a leitura do controle assume alcalinas
+            var pads = new List<DeviceState>();
+            foreach (var d in devices()) if (d.Kind == Kind.Gamepad) pads.Add(d);
+            if (pads.Count > 0)
+            {
+                body.Children.Add(Label("Pilhas recarregáveis", 14));
+                foreach (var d in pads)
+                {
+                    string key = d.Key;
+                    body.Children.Add(ToggleRow(d.Name, "Corrige a leitura de pilhas NiMH (estimativa).", cfg.Rechargeable.Contains(key), v => {
+                        if (v) cfg.Rechargeable.Add(key); else cfg.Rechargeable.Remove(key);
+                        Changed();
+                    }));
+                }
+            }
 
             // rodapé
             var foot = new Grid { Margin = new Thickness(0, 16, 0, 0) };
