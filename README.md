@@ -23,3 +23,8 @@ Não precisa instalar nada: usa o compilador C# que já vem com o Windows (.NET 
 ```
 
 Gera o `Ranger.exe` na pasta do projeto. As configurações ficam em `%APPDATA%\Ranger\settings.ini`.
+
+## Segurança e diagnóstico
+
+- A consulta de bateria dos receptores Compx é uma escrita (feature report) no receptor, então só vai para PIDs autorizados: `FA07` e `FA08` (Redragon M808-KS). Para liberar outro receptor Compx, adicione `compxPids=FA07,FAxx` (hex) ao `settings.ini`. Receptor com PID não autorizado é ignorado, sem enviar nada.
+- Erros inesperados não fecham o widget: são registrados em `%APPDATA%\Ranger\crash.log`.

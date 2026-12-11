@@ -297,7 +297,20 @@ namespace Ranger
 
         class Entry { public string Name; public int Percent = -1; public DateTime Last = DateTime.MinValue; public bool Present; }
 
-        // Modelos conhecidos (PID do receptor → nome); os demais aparecem com um nome genérico.
+        // O comando de consulta é uma escrita (feature report) no receptor. Por isso só vai para PIDs autorizados:
+        // os modelos conhecidos abaixo e os que o usuário liberar em settings.ini (compxPids=FA07,FAxx).
+        // Receptor Compx com outro PID é ignorado, sem enviar nada.
+        static readonly HashSet<ushort> KnownPids = new HashSet<ushort> { 0xFA07, 0xFA08 };
+        readonly HashSet<ushort> allowed = new HashSet<ushort>(KnownPids);
+
+        public void Allow(IEnumerable<ushort> extra)
+        {
+            lock (gate) foreach (var p in extra) allowed.Add(p);
+        }
+
+        bool IsAllowed(ushort pid) { lock (gate) return allowed.Contains(pid); }
+
+        // Modelos conhecidos (PID do receptor → nome).
         static string ModelName(ushort pid)
         {
             switch (pid)
@@ -338,6 +351,7 @@ namespace Ranger
                     {
                         var g = kv.Value;
                         if (g[0] == null || g[1] == null) continue;
+                        if (!IsAllowed(g[0].Pid)) continue; // PID não autorizado: não envia o comando
                         any = true; seen.Add(kv.Key);
                         int level = Query(g[0].Path, g[1].Path);
                         lock (gate)
