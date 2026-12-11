@@ -34,6 +34,8 @@ namespace Ranger
         public bool ShowPercent = true;    // porcentagem ao lado dos anéis (taskbar / notch)
         // Controles com pilhas recarregáveis (NiMH), pela chave do dispositivo (ex.: "bt:AC8EBD35E095").
         public HashSet<string> Rechargeable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // PIDs (hex) de receptores Compx extras autorizados a receber a consulta de bateria. Veja CompxProvider.
+        public HashSet<ushort> CompxPids = new HashSet<ushort>();
 
         static string AppData { get { return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); } }
         static string Dir { get { return System.IO.Path.Combine(AppData, "Ranger"); } }
@@ -58,6 +60,12 @@ namespace Ranger
                     if (k == "centerY" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) s.CenterY = Math.Max(0, Math.Min(1, d));
                     if (k == "taskbarOffset" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) s.TaskbarOffset = Math.Max(0, Math.Min(4000, d));
                     if (k == "showPercent") s.ShowPercent = v != "0" && v != "false";
+                    if (k == "compxPids")
+                        foreach (var p in v.Split(','))
+                        {
+                            ushort pid;
+                            if (ushort.TryParse(p.Trim(), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out pid)) s.CompxPids.Add(pid);
+                        }
                     if (k == "rechargeable")
                         foreach (var key in v.Split(',')) if (key.Trim().Length > 0) s.Rechargeable.Add(key.Trim());
                 }
@@ -78,6 +86,11 @@ namespace Ranger
                 sb.Append("taskbarOffset=").Append(TaskbarOffset.ToString("0.#", CultureInfo.InvariantCulture)).Append("\r\n");
                 sb.Append("showPercent=").Append(ShowPercent ? "1" : "0").Append("\r\n");
                 if (Rechargeable.Count > 0) sb.Append("rechargeable=").Append(string.Join(",", Rechargeable)).Append("\r\n");
+                if (CompxPids.Count > 0)
+                {
+                    var hex = new List<string>(); foreach (var p in CompxPids) hex.Add(p.ToString("X4"));
+                    sb.Append("compxPids=").Append(string.Join(",", hex)).Append("\r\n");
+                }
                 File.WriteAllText(FilePath, sb.ToString());
             }
             catch (Exception) { }
@@ -226,6 +239,7 @@ namespace Ranger
             };
             Loaded += delegate {
                 x11.Start();
+                compx.Allow(cfg.CompxPids);
                 compx.Start();
                 if (snapshotBase != null || dumpPath != null) { RunCapture(); return; }
                 Refresh(true);
@@ -1158,6 +1172,30 @@ namespace Ranger
         }
     }
 
+    // Registro de falhas em %APPDATA%\Ranger\crash.log (limitado a ~256 KB; nunca lança exceção).
+    static class CrashLog
+    {
+        static readonly object gate = new object();
+
+        public static void Write(string origin, Exception ex, bool fatal)
+        {
+            try
+            {
+                lock (gate)
+                {
+                    string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Ranger");
+                    Directory.CreateDirectory(dir);
+                    string path = System.IO.Path.Combine(dir, "crash.log");
+                    var fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > 256 * 1024) File.Delete(path);
+                    File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + origin + (fatal ? ", fatal" : "") + "] "
+                        + (ex == null ? "(sem exceção)" : ex.ToString()) + "\r\n\r\n");
+                }
+            }
+            catch (Exception) { }
+        }
+    }
+
     static class Program
     {
         [STAThread]
@@ -1175,7 +1213,10 @@ namespace Ranger
             using (var mutex = new Mutex(true, "Local\\Ranger.SingleInstance", out created))
             {
                 if (!created && !capture) return 0; // já está aberto
+                AppDomain.CurrentDomain.UnhandledException += (s, e) => CrashLog.Write("AppDomain", e.ExceptionObject as Exception, e.IsTerminating);
                 var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+                // Erro na interface não derruba o widget: registra e segue.
+                app.DispatcherUnhandledException += (s, e) => { CrashLog.Write("Dispatcher", e.Exception, false); e.Handled = true; };
                 app.Run(new Widget(snap, dump, theme));
                 GC.KeepAlive(mutex);
             }
